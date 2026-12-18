@@ -1,10 +1,23 @@
 #include <mcpelauncher/path_helper.h>
-#include <unistd.h>
 #include <sys/stat.h>
-#include <pwd.h>
 #include <stdexcept>
 #include <cstring>
+#include <cstdint>
 #include <climits>
+#include <vector>
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#include <direct.h>
+#else
+#include <unistd.h>
+#include <pwd.h>
+#endif
 #ifdef __APPLE__
 #include <sys/param.h>
 #include <mach-o/dyld.h>
@@ -23,6 +36,17 @@ PathHelper::PathInfo::PathInfo() {
 #ifdef __APPLE__
     findAppleDirectories();
 #endif
+#ifdef _WIN32
+    char* env = getenv("LOCALAPPDATA");
+    if (env != nullptr)
+        dataHome = std::string(env);
+    if (dataHome.empty())
+        dataHome = homeDir + "/AppData/Local";
+    for (auto& c : dataHome)
+        if (c == '\\')
+            c = '/';
+    cacheHome = dataHome + "/cache";
+#else
     char* env = getenv("XDG_DATA_HOME");
     if (env != nullptr)
         dataHome = std::string(env);
@@ -50,9 +74,24 @@ PathHelper::PathInfo::PathInfo() {
         cacheHome = std::string(env);
     if (cacheHome.empty())
         cacheHome = homeDir + "/.cache";
+#endif
 }
 
 std::string PathHelper::findAppDir() {
+#ifdef _WIN32
+    std::vector<char> wbuf(32768);
+    DWORD wsize = GetModuleFileNameA(nullptr, wbuf.data(), (DWORD) wbuf.size());
+    if (wsize == 0 || wsize >= wbuf.size())
+        return std::string();
+    std::string wpath(wbuf.data(), wsize);
+    for (auto& c : wpath)
+        if (c == '\\')
+            c = '/';
+    auto wi = wpath.rfind('/');
+    if (wi != std::string::npos)
+        wpath.resize(wi);
+    return wpath;
+#else
 #ifdef __APPLE__
     char buf[MAXPATHLEN];
     char tbuf[MAXPATHLEN];
@@ -73,9 +112,22 @@ std::string PathHelper::findAppDir() {
     if (dirs != nullptr)
         dirs[0] = '\0';
     return std::string(buf);
+#endif
 }
 
 std::string PathHelper::findUserHome() {
+#ifdef _WIN32
+    char* wenv = getenv("USERPROFILE");
+    if (wenv == nullptr)
+        wenv = getenv("HOME");
+    if (wenv == nullptr)
+        throw std::runtime_error("USERPROFILE not set");
+    std::string wret(wenv);
+    for (auto& c : wret)
+        if (c == '\\')
+            c = '/';
+    return wret;
+#else
     char* env = getenv("HOME");
     if (env != nullptr)
         return env;
@@ -92,12 +144,24 @@ std::string PathHelper::findUserHome() {
     std::string ret(result->pw_dir);
     delete[] buf;
     return ret;
+#endif
 }
 
 std::string PathHelper::getWorkingDir() {
+#ifdef _WIN32
+    char _cwd[4096];
+    if (_getcwd(_cwd, sizeof(_cwd)) == nullptr)
+        return std::string();
+    std::string wcwd(_cwd);
+    for (auto& c : wcwd)
+        if (c == '\\')
+            c = '/';
+    return wcwd + "/";
+#else
     char _cwd[256];
     getcwd(_cwd, 256);
     return std::string(_cwd) + "/";
+#endif
 }
 
 std::string PathHelper::getParentDir(std::string const& path) {
